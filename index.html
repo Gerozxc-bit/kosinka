@@ -118,6 +118,7 @@ let selection = null;   // выбранная карта {type, pile, card}
 let drag = null;        // текущее перетаскивание
 let hintTimer = null;
 let lastDrawSnap = null; // позиция, в которой уже советовали добор из колоды
+let lastClick = null;    // данные последнего клика для распознавания двойного
 
 // ===== Создание / сброс игры =====
 function newGame() {
@@ -499,8 +500,17 @@ window.addEventListener('pointerup', e => {
   if (!drag) return;
   const d = drag;
   drag = null;
-  if (d.active) dropGhost(d, e);
-  else handleClick(d.src);
+  if (d.active) { dropGhost(d, e); lastClick = null; return; }
+  // двойной клик — по времени между нажатиями (нативный dblclick ломается перерисовкой)
+  const now = performance.now();
+  const key = d.src.type + ':' + d.src.pile + ':' + d.src.card;
+  if (lastClick && now - lastClick.t < 400 && lastClick.key === key) {
+    lastClick = null;
+    autoMove(d.src);
+  } else {
+    lastClick = { t: now, key };
+    handleClick(d.src);
+  }
 });
 // обрыв перетаскивания (отпускание за пределами окна и т.п.) — убрать призрак
 window.addEventListener('pointercancel', clearGhosts);
@@ -536,20 +546,29 @@ function dropGhost(d, e) {
   else setMessage('Сюда класть нельзя');
 }
 
+// Выбор/снятие выбора карты без перерисовки всего поля
+function setSelection(src) {
+  document.querySelectorAll('#game .card.selected').forEach(el => el.classList.remove('selected'));
+  selection = src;
+  if (src) {
+    const el = document.querySelector(`#game .card[data-type="${src.type}"][data-pile="${src.pile}"][data-ci="${src.card}"]`);
+    if (el) el.classList.add('selected');
+  }
+}
 // Обработка клика: выбор карты, ход по цели, переворот, добор
 function handleClick(src) {
-  if (src.type === 'stock') { selection = null; drawStock(); return; }
+  if (src.type === 'stock') { setSelection(null); drawStock(); return; }
   const c = getCard(src);
   // переворот верхней закрытой карты колонки
   if (src.type === 'tableau' && c && !c.faceUp && src.card === state.tableau[src.pile].length - 1) {
-    selection = null;
+    setSelection(null);
     flipCard(src.pile);
     return;
   }
   // клик по цели при выбранной карте
   if (selection) {
     const same = selection.type === src.type && selection.pile === src.pile && selection.card === src.card;
-    if (same) { selection = null; render(); return; }
+    if (same) { setSelection(null); return; }
     if (src.type === 'foundation' || src.type === 'tableau' || src.type === 'waste') {
       if (attemptMove(selection, { type: src.type, pile: src.pile })) return;
     }
@@ -559,20 +578,16 @@ function handleClick(src) {
     (src.type === 'waste' && src.card === state.waste.length - 1) || src.type === 'tableau'
   );
   if (selectable) {
-    selection = src;
+    setSelection(src);
     setMessage('Куда положить? Кликните по цели или перетащите карту.');
-    render();
   } else if (!selection) {
     setMessage('Эту карту выбрать нельзя');
   }
 }
 
 // Двойной клик — автоход: сначала в дом, затем в подходящую колонку
-game.addEventListener('dblclick', e => {
+function autoMove(src) {
   if (state.won) return;
-  const el = e.target.closest('.card[data-type]');
-  if (!el) return;
-  const src = { type: el.dataset.type, pile: +(el.dataset.pile || 0), card: +el.dataset.ci };
   const c = getCard(src);
   if (!c || !c.faceUp) return;
   const run = takeRun(src);
@@ -599,7 +614,7 @@ game.addEventListener('dblclick', e => {
     return;
   }
   setMessage('Куда положить эту карту — вариантов нет');
-});
+}
 
 // ===== Кнопки =====
 document.getElementById('btn-new').addEventListener('click', newGame);
