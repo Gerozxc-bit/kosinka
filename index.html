@@ -387,6 +387,7 @@ game.addEventListener('pointerdown', e => {
     (src.type === 'waste' && src.card === state.waste.length - 1) || src.type === 'tableau'
   );
   drag = { src, canDrag, active: false, startX: e.clientX, startY: e.clientY };
+  try { el.setPointerCapture(e.pointerId); } catch (_) {} // получать pointerup даже за окном
 });
 window.addEventListener('pointermove', e => {
   if (!drag) return;
@@ -405,8 +406,14 @@ window.addEventListener('pointerup', e => {
   if (d.active) dropGhost(d, e);
   else handleClick(d.src);
 });
+// обрыв перетаскивания (отпускание за пределами окна и т.п.) — убрать призрак
+window.addEventListener('pointercancel', () => {
+  if (drag && drag.ghost) drag.ghost.remove();
+  drag = null;
+});
 
 function startGhost() {
+  drag.active = true; // призрак создаётся только один раз за перетаскивание
   const run = drag.src.type === 'tableau'
     ? state.tableau[drag.src.pile].slice(drag.src.card)
     : [state.waste[state.waste.length - 1]];
