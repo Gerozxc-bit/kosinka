@@ -25,8 +25,10 @@
   button{
     background:#f7c948; color:#333; border:none; border-radius:8px;
     padding:8px 14px; font-size:15px; font-weight:600; cursor:pointer;
+    transition: filter .15s ease, transform .1s ease;
   }
   button:hover{ filter:brightness(1.08); }
+  button:active{ transform:scale(.96); }
   .status{ display:flex; gap:16px; font-size:15px; font-weight:600; }
   #message{ min-height:22px; font-size:15px; color:#ffe9a8; text-align:center; padding:2px 10px; font-weight:600; }
   #game{ width:100%; max-width:calc(var(--cw) * 11); padding:6px 6px 24px; }
@@ -47,6 +49,7 @@
     border:1px solid #8a8a8a; box-shadow:0 1px 3px rgba(0,0,0,.35);
     font-size:calc(var(--cw) * 0.28); font-weight:700; cursor:pointer;
     touch-action:none;
+    transition: box-shadow .15s ease;
   }
   .pile.tableau .card{ position:relative; inset:auto; width:100%; height:var(--ch); }
   .card.face-down{
@@ -63,7 +66,19 @@
     font-size:calc(var(--cw) * 0.52); opacity:.85;
   }
   .card.selected{ box-shadow:0 0 0 3px #ffd54f, 0 2px 6px rgba(0,0,0,.4); }
-  .hint{ box-shadow:0 0 0 3px #7fd4ff, 0 0 14px 5px rgba(127,212,255,.65) !important; }
+  @keyframes hintPulse{
+    0%,100%{ box-shadow:0 0 0 3px #7fd4ff, 0 0 10px 3px rgba(127,212,255,.45); }
+    50%{ box-shadow:0 0 0 3px #7fd4ff, 0 0 20px 9px rgba(127,212,255,.9); }
+  }
+  .hint{ animation: hintPulse 1s ease-in-out infinite; }
+  @keyframes flipIn{
+    from{ transform: perspective(700px) rotateY(90deg); }
+    to{ transform: none; }
+  }
+  .card.flip-in{ animation: flipIn .3s ease; }
+  @media (prefers-reduced-motion: reduce){
+    *{ animation: none !important; transition: none !important; }
+  }
   .recycle{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:calc(var(--cw) * 0.55); color:rgba(255,255,255,.6); }
   .ghost{ position:fixed; z-index:999; width:var(--cw); pointer-events:none; transform:translate(-50%,-30%); }
   .ghost .card{ position:relative; inset:auto; width:100%; height:var(--ch); }
@@ -131,6 +146,7 @@ function newGame() {
   state.timerId = setInterval(updateTimer, 500);
   setMessage('Игра началась. Удачи!');
   render();
+  dealAnimation();
   updateTimer();
 }
 
@@ -144,6 +160,7 @@ function pushHistory() {
 }
 function undo() {
   if (!state.history.length) { setMessage('Нечего отменять'); return; }
+  const old = captureRects();
   const s = JSON.parse(state.history.pop());
   state.stock = s.stock; state.waste = s.waste;
   state.foundations = s.foundations; state.tableau = s.tableau;
@@ -152,6 +169,7 @@ function undo() {
   selection = null;
   setMessage('Ход отменён');
   render();
+  animateFrom(old);
 }
 
 // ===== Доступ к картам =====
@@ -175,6 +193,8 @@ function canTableau(c, p) {
 // ===== Действия =====
 function drawStock() {
   pushHistory();
+  const old = captureRects();
+  let recycle = false;
   if (state.stock.length) {
     const c = state.stock.pop();
     c.faceUp = true;
@@ -184,18 +204,23 @@ function drawStock() {
     state.stock = state.waste.slice().reverse();
     state.stock.forEach(c => c.faceUp = false);
     state.waste = [];
+    recycle = true;
   } else { state.history.pop(); setMessage('Колода и сброс пусты'); return; }
   state.moves++;
   setMessage('');
   render();
+  if (!recycle) animateFrom(old); // при возврате сброса в колоду анимацию пропускаем
 }
 function flipCard(pileIdx) {
   pushHistory();
   const p = state.tableau[pileIdx];
-  p[p.length - 1].faceUp = true;
+  const top = p[p.length - 1];
+  top.faceUp = true;
   state.moves++;
   setMessage('');
   render();
+  const el = document.querySelector(`.card[data-sr="${top.suit}${top.rank}"]`);
+  if (el) el.classList.add('flip-in');
 }
 
 // Перемещение стопки карт; возвращает true при успехе
@@ -209,6 +234,7 @@ function attemptMove(from, to) {
     if (canTableau(run[0], state.tableau[to.pile])) dest = state.tableau[to.pile];
   }
   if (!dest) { setMessage('Недопустимый ход'); return false; }
+  const old = captureRects();
   pushHistory();
   removeRun(from, run.length);
   dest.push(...run);
@@ -220,6 +246,7 @@ function attemptMove(from, to) {
   selection = null;
   setMessage('');
   render();
+  animateFrom(old);
   checkWin();
   return true;
 }
@@ -318,9 +345,56 @@ function faceHTML(c) {
   return `<div class="corner tl">${label(c)}</div><div class="corner br">${label(c)}</div><div class="pip">${c.suit}</div>`;
 }
 function cardHTML(c, type, pi, ci, style = '') {
-  if (!c.faceUp) return `<div class="card face-down" data-type="${type}" data-pile="${pi}" data-ci="${ci}"${style}></div>`;
+  if (!c.faceUp) return `<div class="card face-down" data-sr="${c.suit}${c.rank}" data-type="${type}" data-pile="${pi}" data-ci="${ci}"${style}></div>`;
   const color = isRed(c.suit) ? 'red' : 'black';
-  return `<div class="card ${color}" data-type="${type}" data-pile="${pi}" data-ci="${ci}"${style}>${faceHTML(c)}</div>`;
+  return `<div class="card ${color}" data-sr="${c.suit}${c.rank}" data-type="${type}" data-pile="${pi}" data-ci="${ci}"${style}>${faceHTML(c)}</div>`;
+}
+
+// ===== FLIP-анимации =====
+// Запомнить текущие позиции карт (вызывать ДО изменения состояния)
+function captureRects() {
+  const map = {};
+  document.querySelectorAll('#game .card[data-sr]').forEach(el => {
+    map[el.dataset.sr] = el.getBoundingClientRect();
+  });
+  return map;
+}
+// Плавно сдвинуть карты из старых позиций в новые (вызывать после render)
+function animateFrom(oldRects) {
+  document.querySelectorAll('#game .card[data-sr]').forEach(el => {
+    const old = oldRects[el.dataset.sr];
+    if (!old) return;
+    const r = el.getBoundingClientRect();
+    const dx = old.left - r.left, dy = old.top - r.top;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    const end = () => { el.style.transition = ''; el.style.transform = ''; };
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform .25s cubic-bezier(.2,.7,.3,1)';
+      el.style.transform = '';
+      setTimeout(end, 300);
+    });
+  });
+}
+// Анимация раздачи: карты разлетаются из колоды по колонкам
+function dealAnimation() {
+  const stock = document.querySelector('.pile.stock');
+  if (!stock) return;
+  const s = stock.getBoundingClientRect();
+  document.querySelectorAll('.pile.tableau .card').forEach(el => {
+    const r = el.getBoundingClientRect();
+    const dx = s.left - r.left, dy = s.top - r.top;
+    const delay = (+el.dataset.ci * 7 + +el.dataset.pile) * 25; // порядок сдачи
+    const end = () => { el.style.transition = ''; el.style.transform = ''; };
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.style.transition = `transform .45s cubic-bezier(.2,.7,.3,1) ${delay}ms`;
+      el.style.transform = '';
+      setTimeout(end, 700 + delay);
+    }));
+  });
 }
 function render() {
   let html = '<div class="row top">';
