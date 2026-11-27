@@ -125,6 +125,7 @@ function newGame() {
   state.history = [];      // история сбрасывается при рестарте
   state.won = false;
   selection = null;
+  clearGhosts();           // убрать «зависшие» призраки перетаскивания
   clearInterval(state.timerId);
   state.start = Date.now();
   state.timerId = setInterval(updateTimer, 500);
@@ -364,6 +365,7 @@ function render() {
 
 // ===== Таймер и сообщения =====
 function updateTimer() {
+  if (!drag) document.querySelectorAll('.ghost').forEach(g => g.remove()); // страховка от потерянных призраков
   const s = Math.floor((Date.now() - state.start) / 1000);
   document.getElementById('timer').textContent =
     'Время: ' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -389,6 +391,12 @@ game.addEventListener('pointerdown', e => {
   drag = { src, canDrag, active: false, startX: e.clientX, startY: e.clientY };
   try { el.setPointerCapture(e.pointerId); } catch (_) {} // получать pointerup даже за окном
 });
+// Гарантированное удаление призраков перетаскивания
+function clearGhosts() {
+  document.querySelectorAll('.ghost').forEach(g => g.remove());
+  drag = null;
+}
+window.addEventListener('blur', () => { if (drag) clearGhosts(); }); // окно потеряло фокус во время перетаскивания
 window.addEventListener('pointermove', e => {
   if (!drag) return;
   if (!drag.active) {
@@ -407,10 +415,7 @@ window.addEventListener('pointerup', e => {
   else handleClick(d.src);
 });
 // обрыв перетаскивания (отпускание за пределами окна и т.п.) — убрать призрак
-window.addEventListener('pointercancel', () => {
-  if (drag && drag.ghost) drag.ghost.remove();
-  drag = null;
-});
+window.addEventListener('pointercancel', clearGhosts);
 
 function startGhost() {
   drag.active = true; // призрак создаётся только один раз за перетаскивание
