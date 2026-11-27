@@ -117,6 +117,7 @@ const state = {
 let selection = null;   // выбранная карта {type, pile, card}
 let drag = null;        // текущее перетаскивание
 let hintTimer = null;
+let lastDrawSnap = null; // позиция, в которой уже советовали добор из колоды
 
 // ===== Создание / сброс игры =====
 function newGame() {
@@ -140,6 +141,7 @@ function newGame() {
   state.history = [];      // история сбрасывается при рестарте
   state.won = false;
   selection = null;
+  lastDrawSnap = null;
   clearGhosts();           // убрать «зависшие» призраки перетаскивания
   clearInterval(state.timerId);
   state.start = Date.now();
@@ -316,9 +318,21 @@ function findHint() {
   if (state.stock.length || state.waste.length) return { from: { type: 'stock' }, to: null };
   return null;
 }
+// Снимок расклада без истории (для отслеживания повторных подсказок добора)
+function stateSnapshot() {
+  return JSON.stringify([state.stock, state.waste, state.foundations, state.tableau]);
+}
 function showHint() {
   const h = findHint();
   if (!h) { setMessage('Ходов нет'); return; }
+  if (h.from.type === 'stock') {
+    // если в этой же позиции добор уже советовали (колода прокручена впустую) — ходов нет
+    const snap = stateSnapshot();
+    if (snap === lastDrawSnap) { setMessage('Ходов нет'); return; }
+    lastDrawSnap = snap;
+  } else {
+    lastDrawSnap = null;
+  }
   document.querySelectorAll('.hint').forEach(el => el.classList.remove('hint'));
   const game = document.getElementById('game');
   const els = [];
