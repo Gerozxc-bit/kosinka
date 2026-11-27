@@ -553,7 +553,7 @@ function handleClick(src) {
   }
 }
 
-// Двойной клик — быстрый сброс карты в дом
+// Двойной клик — автоход: сначала в дом, затем в подходящую колонку
 game.addEventListener('dblclick', e => {
   if (state.won) return;
   const el = e.target.closest('.card[data-type]');
@@ -561,12 +561,30 @@ game.addEventListener('dblclick', e => {
   const src = { type: el.dataset.type, pile: +(el.dataset.pile || 0), card: +el.dataset.ci };
   const c = getCard(src);
   if (!c || !c.faceUp) return;
-  const isTop = (src.type === 'waste' && src.card === state.waste.length - 1) ||
-    (src.type === 'tableau' && src.card === state.tableau[src.pile].length - 1);
-  if (!isTop) return;
-  for (let f = 0; f < 4; f++)
-    if (canFoundation(c, state.foundations[f])) { attemptMove(src, { type: 'foundation', pile: f }); return; }
-  setMessage('В дом эту карту положить нельзя');
+  const run = takeRun(src);
+  if (!run) { setMessage('Эту карту нельзя переместить'); return; }
+  const limit = src.type === 'waste' ? state.waste.length - 1 : state.tableau[src.pile].length - 1;
+  const isTop = src.card === limit;
+  // 1. в дом — только одиночная верхняя карта
+  if (isTop && run.length === 1) {
+    for (let f = 0; f < 4; f++)
+      if (canFoundation(c, state.foundations[f])) { attemptMove(src, { type: 'foundation', pile: f }); return; }
+  }
+  // 2. в колонку
+  for (let t = 0; t < 7; t++) {
+    if (src.type === 'tableau' && t === src.pile) continue;
+    const dest = state.tableau[t];
+    if (!canTableau(run[0], dest)) continue;
+    if (src.type === 'tableau') { // отсекаем бессмысленные перемещения
+      const p = state.tableau[src.pile];
+      const above = p[src.card - 1];
+      if (above && above.faceUp && above.rank === run[0].rank + 1 && isRed(above.suit) !== isRed(run[0].suit)) continue;
+      if (src.card === 0 && !dest.length) continue; // король с колонки в пустую колонку
+    }
+    attemptMove(src, { type: 'tableau', pile: t });
+    return;
+  }
+  setMessage('Куда положить эту карту — вариантов нет');
 });
 
 // ===== Кнопки =====
