@@ -117,7 +117,7 @@ const state = {
 let selection = null;   // выбранная карта {type, pile, card}
 let drag = null;        // текущее перетаскивание
 let hintTimer = null;
-let lastDrawSnap = null; // позиция, в которой уже советовали добор из колоды
+let deadDraws = new Set(); // позиции, пройденные добором без полезных ходов (детект тупика)
 let lastClick = null;    // данные последнего клика для распознавания двойного
 
 // ===== Создание / сброс игры =====
@@ -142,7 +142,7 @@ function newGame() {
   state.history = [];      // история сбрасывается при рестарте
   state.won = false;
   selection = null;
-  lastDrawSnap = null;
+  deadDraws = new Set();
   clearGhosts();           // убрать «зависшие» призраки перетаскивания
   clearInterval(state.timerId);
   state.start = Date.now();
@@ -170,6 +170,7 @@ function undo() {
   state.moves = s.moves;
   state.won = false;
   selection = null;
+  deadDraws.clear();
   setMessage('Ход отменён');
   render();
   animateFrom(old);
@@ -212,6 +213,7 @@ function drawStock() {
   state.moves++;
   setMessage('');
   render();
+  deadDraws.add(stateSnapshot()); // запоминаем позицию после добора (для детекта тупика)
   if (!recycle) animateFrom(old); // при возврате сброса в колоду анимацию пропускаем
 }
 function flipCard(pileIdx) {
@@ -220,6 +222,7 @@ function flipCard(pileIdx) {
   const top = p[p.length - 1];
   top.faceUp = true;
   state.moves++;
+  deadDraws.clear();
   setMessage('');
   render();
   const el = document.querySelector(`.card[data-sr="${top.suit}${top.rank}"]`);
@@ -247,6 +250,7 @@ function attemptMove(from, to) {
   }
   state.moves++;
   selection = null;
+  deadDraws.clear(); // расклад изменился — тупик по добору сбрасывается
   setMessage('');
   render();
   animateFrom(old);
@@ -297,16 +301,20 @@ function findHint() {
     for (let t = 0; t < 7; t++)
       if (canTableau(state.waste[state.waste.length - 1], state.tableau[t])) return { from: w, to: { type: 'tableau', pile: t } };
   }
-  // 3. между колонками (только полезные перемещения, открывающие закрытые карты)
-  for (let i = 0; i < 7; i++) {
-    const p = state.tableau[i];
-    for (let k = 1; k < p.length; k++) {
-      if (!p[k].faceUp) continue;
-      const above = p[k - 1];
-      if (above.faceUp && above.rank === p[k].rank + 1 && isRed(above.suit) !== isRed(p[k].suit)) continue; // уже лежит корректно
-      for (let t = 0; t < 7; t++) {
-        if (t === i) continue;
-        if (canTableau(p[k], state.tableau[t])) return { from: { type: 'tableau', pile: i, card: k }, to: { type: 'tableau', pile: t } };
+  // 3. между колонками: сначала ходы, открывающие закрытую карту, затем остальные
+  for (const preferReveal of [true, false]) {
+    for (let i = 0; i < 7; i++) {
+      const p = state.tableau[i];
+      for (let k = 1; k < p.length; k++) {
+        if (!p[k].faceUp) continue;
+        const above = p[k - 1];
+        const reveals = !above.faceUp;
+        if (reveals !== preferReveal) continue;
+        if (above.faceUp && above.rank === p[k].rank + 1 && isRed(above.suit) !== isRed(p[k].suit)) continue; // уже лежит корректно
+        for (let t = 0; t < 7; t++) {
+          if (t === i) continue;
+          if (canTableau(p[k], state.tableau[t])) return { from: { type: 'tableau', pile: i, card: k }, to: { type: 'tableau', pile: t } };
+        }
       }
     }
   }
@@ -326,13 +334,10 @@ function stateSnapshot() {
 function showHint() {
   const h = findHint();
   if (!h) { setMessage('Ходов нет'); return; }
-  if (h.from.type === 'stock') {
-    // если в этой же позиции добор уже советовали (колода прокручена впустую) — ходов нет
-    const snap = stateSnapshot();
-    if (snap === lastDrawSnap) { setMessage('Ходов нет'); return; }
-    lastDrawSnap = snap;
-  } else {
-    lastDrawSnap = null;
+  if (h.from.type === 'stock' && deadDraws.has(stateSnapshot())) {
+    // колода полностью прокручена по кругу без новых ходов — тупик
+    setMessage('Ходов нет');
+    return;
   }
   document.querySelectorAll('.hint').forEach(el => el.classList.remove('hint'));
   const game = document.getElementById('game');
